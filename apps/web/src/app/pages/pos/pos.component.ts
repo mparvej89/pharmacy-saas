@@ -1354,6 +1354,11 @@ import { Medicine, CartItem } from '../../core/models';
       .printable-invoice {
         display: none;
       }
+      @media print {
+        .printable-invoice {
+          display: block !important;
+        }
+      }
     `,
   ],
 })
@@ -2003,22 +2008,81 @@ export class PosComponent implements OnInit {
         this.closePaymentModal();
         this.toastMessage.set(`Invoice ${sale.invoiceNumber} completed successfully!`);
 
-        // Trigger thermal receipt print
-        setTimeout(() => {
-          window.print();
-          this.cart.set([]);
-          this.billDiscountPercent.set(0);
-          this.patientName = '';
-          this.customerPhone = '';
-          this.doctorName = '';
-          this.doctorRegNo = '';
-          this.isExistingCustomer.set(false);
-          this.customerSuggestions.set([]);
-        }, 500);
+        // Reset terminal state for the next customer
+        this.cart.set([]);
+        this.billDiscountPercent.set(0);
+        this.patientName = '';
+        this.customerPhone = '';
+        this.doctorName = '';
+        this.doctorRegNo = '';
+        this.isExistingCustomer.set(false);
+        this.customerSuggestions.set([]);
+
+        // Print server-rendered GST A4 invoice in an isolated iframe (matches Sales History)
+        this.printCompletedInvoice(sale.id, 'a4');
       },
       error: (err) => {
         this.isProcessing.set(false);
         this.toastMessage.set(err.error?.message || 'Checkout failed. Please check stock availability.');
+      },
+    });
+  }
+
+  private printCompletedInvoice(saleId: string, format: 'a4' | 'thermal' = 'a4') {
+    if (!saleId) {
+      setTimeout(() => window.print(), 250);
+      return;
+    }
+
+    this.apiService.getInvoicePrintHtml(saleId, format).subscribe({
+      next: (rawHtml) => {
+        // Strip inline onload="window.print()" or script print triggers to prevent duplicate dialogs
+        const cleanHtml = rawHtml
+          .replace(/<body[^>]*onload=["'][^"']*["']/gi, '<body>')
+          .replace(/window\.print\(\)/gi, '');
+
+        const oldFrame = document.getElementById('print-invoice-frame');
+        if (oldFrame) oldFrame.remove();
+
+        const iframe = document.createElement('iframe');
+        iframe.id = 'print-invoice-frame';
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = 'none';
+        iframe.style.opacity = '0';
+        iframe.style.pointerEvents = 'none';
+        document.body.appendChild(iframe);
+
+        const doc = iframe.contentWindow?.document || iframe.contentDocument;
+        if (doc) {
+          doc.open();
+          doc.write(cleanHtml);
+          doc.close();
+
+          let hasPrinted = false;
+          const triggerPrintOnce = () => {
+            if (hasPrinted) return;
+            hasPrinted = true;
+
+            const cw = iframe.contentWindow;
+            if (cw) {
+              cw.focus();
+              cw.onafterprint = () => {
+                iframe.remove();
+              };
+              cw.print();
+            }
+          };
+
+          setTimeout(triggerPrintOnce, 250);
+        }
+      },
+      error: () => {
+        // Fallback to local receipt DOM if print HTML fetch fails
+        setTimeout(() => window.print(), 250);
       },
     });
   }

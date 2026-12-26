@@ -116,6 +116,7 @@ ion-menu {
     visibility: visible;
   }
   #printable-receipt {
+    display: block !important;
     position: absolute;
     left: 0;
     top: 0;
